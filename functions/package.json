@@ -1,0 +1,26 @@
+{
+  "name": "tgsoft-firebase-functions",
+  "private": true,
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "node --test pin_crypto.test.js",
+    "test:pin": "npx --yes firebase-tools@14.0.0 --config ../firebase.json emulators:exec --project demo-tgsoft --only firestore \"node --test admin_pin_handlers.test.js\"",
+    "test:rules": "npx --yes firebase-tools@14.0.0 --config ../firebase.json emulators:exec --project demo-tgsoft --only firestore \"node --test firestore_rules.test.js\"",
+    "test:metadata": "npx --yes firebase-tools@14.0.0 --config ../firebase.json emulators:exec --project demo-tgsoft --only firestore \"node --test firestore_metadata_initializer.test.js\"",
+    "test:employee": "npx --yes firebase-tools@14.0.0 --config ../firebase.json emulators:exec --project demo-tgsoft --only firestore \"node --test --test-concurrency=1 employee_handlers.test.js employee_counter_backfill.test.js subscription_plan_sync.test.js generic_resource_handlers.test.js\"",
+    "initialize:metadata:emulator": "npx --yes firebase-tools@14.0.0 --config ../firebase.json emulators:exec --project demo-tgsoft --only firestore \"node firestore_metadata_initializer.js\"",
+    "backfill:employee-counters": "node employee_counter_backfill.js",
+    "test:product": "npx --yes firebase-tools@14.0.0 --config ../firebase.json emulators:exec --project demo-tgsoft --only firestore \"node --test --test-concurrency=1 generic_resource_handlers.test.js\""
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.0",
+    "firebase": "^12.19.0"
+  }
+}

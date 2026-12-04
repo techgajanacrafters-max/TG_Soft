@@ -1,0 +1,1013 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function validShopId(shopId) {
+      return shopId is string && shopId.size() > 0;
+    }
+
+    function ownerProfileExists(uid) {
+      return exists(/databases/$(database)/documents/business_owners/$(uid));
+    }
+
+    function ownerProfileExistsAfter(uid) {
+      return exists(/databases/$(database)/documents/business_owners/$(uid))
+        || existsAfter(
+          /databases/$(database)/documents/business_owners/$(uid)
+        );
+    }
+
+    function ownerShopId(uid) {
+      let owner = get(
+        /databases/$(database)/documents/business_owners/$(uid)
+      ).data;
+      return owner.get(
+        'shopId',
+        owner.get('businessId', owner.get('ownerId', uid))
+      );
+    }
+
+    function isOwnerOf(shopId) {
+      return signedIn()
+        && ownerProfileExists(request.auth.uid)
+        && ownerShopId(request.auth.uid) == shopId;
+    }
+
+    function adminProfileExists() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function adminShopId() {
+      let admin = get(
+        /databases/$(database)/documents/admins/$(request.auth.uid)
+      ).data;
+      return admin.get(
+        'shopId',
+        admin.get('businessId', admin.get('ownerId', ''))
+      );
+    }
+
+    function isAssignedAdmin(shopId) {
+      return adminProfileExists() && adminShopId() == shopId;
+    }
+
+
+
+
+
+    function activeOwnerAccount(uid) {
+      let ownerPath = /databases/$(database)/documents/business_owners/$(uid);
+      let subscriptionPath = /databases/$(database)/documents/subscriptions/$(uid);
+      return ownerProfileExists(uid)
+        && exists(subscriptionPath)
+        && get(ownerPath).data.get('accountStatus', 'active') == 'active'
+        && get(ownerPath).data.get('archivedAt', null) == null
+        && get(subscriptionPath).data.get('ownerUid', '') == uid
+        && get(subscriptionPath).data.get('shopId', '') == get(ownerPath).data.get('shopId', get(ownerPath).data.get('businessId', get(ownerPath).data.get('ownerId', uid)))
+        && get(subscriptionPath).data.get('status', '') == 'active'
+        && get(subscriptionPath).data.get('expiresAt', null) is timestamp
+        && get(subscriptionPath).data.expiresAt > request.time
+        && (get(subscriptionPath).data.get('startAt', null) == null
+          || (get(subscriptionPath).data.startAt is timestamp && get(subscriptionPath).data.startAt <= request.time))
+        && exists(/databases/$(database)/documents/super_admin_subscription_plans/$(get(subscriptionPath).data.get('planId', '')))
+        && get(/databases/$(database)/documents/super_admin_subscription_plans/$(get(subscriptionPath).data.get('planId', ''))).data.get('active', false) == true
+        && get(/databases/$(database)/documents/super_admin_subscription_plans/$(get(subscriptionPath).data.get('planId', ''))).data.get('limits', null) is map;
+    }
+
+    function canReadShop(shopId) {
+      return isOwnerOf(shopId) || isAssignedAdmin(shopId);
+    }
+
+    function canManageShop(shopId) {
+      return isOwnerOf(shopId) || isAssignedAdmin(shopId);
+    }
+
+
+
+    function activeSubscriptionWithinLimit(shopId, limitName, proposedCount) {
+      let uid = request.auth.uid;
+      let ownerPath = /databases/$(database)/documents/business_owners/$(uid);
+      let subscriptionPath = /databases/$(database)/documents/subscriptions/$(uid);
+      let owner = get(ownerPath).data;
+      let subscription = get(subscriptionPath).data;
+      let planPath = /databases/$(database)/documents/super_admin_subscription_plans/$(subscription.planId);
+      let plan = get(planPath).data;
+      let limits = plan.get('limits', {});
+      let configuredLimit = limits.get(limitName, -1);
+      let isBasicEmployeeLimit = limitName == 'employees'
+        && plan.get('name', '') == 'Basic Plan';
+      let limit = isBasicEmployeeLimit
+        && (configuredLimit == null || (configuredLimit is int && configuredLimit > 2))
+        ? 2
+        : configuredLimit;
+      return signedIn()
+        && ownerProfileExists(uid)
+        && owner.get('accountStatus', 'active') == 'active'
+        && owner.get('archivedAt', null) == null
+        && subscription.get('ownerUid', '') == uid
+        && subscription.get('shopId', '') == shopId
+        && owner.get('shopId', owner.get('businessId', owner.get('ownerId', uid))) == shopId
+        && subscription.get('status', '') == 'active'
+        && subscription.get('expiresAt', null) is timestamp
+        && subscription.expiresAt > request.time
+        && (subscription.get('startAt', null) == null
+          || (subscription.startAt is timestamp && subscription.startAt <= request.time))
+        && plan.get('active', false) == true
+        && plan.get('limits', null) is map
+        && (limit == null || (limit is int && limit >= 0 && proposedCount <= limit));
+    }
+
+    function validEmployeeCreate(employeeId) {
+      let shopId = request.resource.data.shopId;
+      let uid = request.auth.uid;
+      let counterPath = /databases/$(database)/documents/shops/$(shopId)/usage_counters/employees;
+      let pin = request.resource.data.attendancePin;
+      let phone = request.resource.data.phoneNormalized;
+      let pinLockId = 'pin-' + pin;
+      let phoneLockId = 'phone-' + phone;
+      let pinLockPath = /databases/$(database)/documents/shops/$(shopId)/employee_identity_keys/$(pinLockId);
+      let phoneLockPath = /databases/$(database)/documents/shops/$(shopId)/employee_identity_keys/$(phoneLockId);
+      let nextCount = get(counterPath).data.employeeCount + 1;
+      return validShopId(shopId)
+        && isOwnerOf(shopId)
+        && uid == request.resource.data.adminId
+        && activeOwnerAccount(uid)
+        && request.resource.data.keys().hasOnly([
+          'name', 'phone', 'email', 'designation', 'address', 'attendancePin',
+          'shopId', 'adminId', 'createdAt', 'phoneNormalized'
+        ])
+        && request.resource.data.keys().hasAll([
+          'name', 'phone', 'email', 'designation', 'address', 'attendancePin',
+          'shopId', 'adminId', 'createdAt', 'phoneNormalized'
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() <= 40
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 254
+        && request.resource.data.designation is string
+        && request.resource.data.designation.size() <= 120
+        && request.resource.data.address is string
+        && request.resource.data.address.size() <= 500
+        && pin is string
+        && pin.matches('^[0-9]{3}$')
+        && phone is string
+        && phone.matches('^[0-9]{0,15}$')
+        && (phone == '' || phone.size() >= 7)
+        && exists(counterPath)
+        && get(counterPath).data.shopId == shopId
+        && get(counterPath).data.employeeCount is int
+        && activeSubscriptionWithinLimit(shopId, 'employees', nextCount)
+        && getAfter(counterPath).data.employeeCount == nextCount
+        && getAfter(counterPath).data.lastMutation == 'employee_create'
+        && getAfter(counterPath).data.lastMutationId == employeeId
+        && existsAfter(pinLockPath)
+        && getAfter(pinLockPath).data.employeeId == employeeId
+        && getAfter(pinLockPath).data.value == pin
+        && (phone == '' || (
+          existsAfter(phoneLockPath)
+          && getAfter(phoneLockPath).data.employeeId == employeeId
+          && getAfter(phoneLockPath).data.value == phone
+        ));
+    }
+
+    function validEmployeeDelete(employeeId) {
+      let shopId = resource.data.shopId;
+      let counterPath = /databases/$(database)/documents/shops/$(shopId)/usage_counters/employees;
+      let pin = resource.data.attendancePin;
+      let pinLockId = 'pin-' + pin;
+      let pinLockPath = /databases/$(database)/documents/shops/$(shopId)/employee_identity_keys/$(pinLockId);
+      let phone = resource.data.get('phoneNormalized', '');
+      let phoneLockId = 'phone-' + phone;
+      let phoneLockPath = /databases/$(database)/documents/shops/$(shopId)/employee_identity_keys/$(phoneLockId);
+      let nextCount = get(counterPath).data.employeeCount - 1;
+      return signedIn()
+        && isOwnerOf(shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && resource.data.adminId == request.auth.uid
+        && exists(counterPath)
+        && get(counterPath).data.employeeCount is int
+        && get(counterPath).data.employeeCount > 0
+        && getAfter(counterPath).data.employeeCount == nextCount
+        && getAfter(counterPath).data.lastMutation == 'employee_delete'
+        && getAfter(counterPath).data.lastMutationId == employeeId
+        && !existsAfter(pinLockPath)
+        && (phone == '' || !existsAfter(phoneLockPath));
+    }
+
+    function employeeCounterMutationIsValid(shopId) {
+      let employeeId = request.resource.data.lastMutationId;
+      let employeePath = /databases/$(database)/documents/employees/$(employeeId);
+      return (
+        (request.resource.data.lastMutation == 'employee_create'
+          && request.resource.data.employeeCount == resource.data.employeeCount + 1
+          && !exists(employeePath)
+          && existsAfter(employeePath)
+          && getAfter(employeePath).data.shopId == shopId
+          && getAfter(employeePath).data.adminId == request.auth.uid)
+        || (request.resource.data.lastMutation == 'employee_delete'
+          && request.resource.data.employeeCount == resource.data.employeeCount - 1
+          && exists(employeePath)
+          && !existsAfter(employeePath)
+          && get(employeePath).data.shopId == shopId
+          && get(employeePath).data.adminId == request.auth.uid)
+      );
+    }
+
+    function productCounterMutationIsValid(shopId) {
+      let productId = request.resource.data.lastMutationId;
+      let productPath = /databases/$(database)/documents/products/$(productId);
+      return (
+        (request.resource.data.lastMutation == 'product_create'
+          && request.resource.data.productCount == resource.data.productCount + 1
+          && !exists(productPath)
+          && existsAfter(productPath)
+          && getAfter(productPath).data.shopId == shopId)
+        || (request.resource.data.lastMutation == 'product_delete'
+          && request.resource.data.productCount == resource.data.productCount - 1
+          && exists(productPath)
+          && !existsAfter(productPath)
+          && get(productPath).data.shopId == shopId)
+      );
+    }
+
+    function productArchiveCreateIsValid(archiveId) {
+      let shopId = request.resource.data.get('shopId', '');
+      let productId = request.resource.data.get('resourceId', '');
+      let productPath = /databases/$(database)/documents/products/$(productId);
+      return validShopId(shopId)
+        && isOwnerOf(shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && request.resource.data.keys().hasOnly([
+          'shopId', 'resourceType', 'resourceId', 'data', 'deletedAt'
+        ])
+        && request.resource.data.get('resourceType', '') == 'product'
+        && archiveId == shopId + '-product-' + productId
+        && exists(productPath)
+        && request.resource.data.get('data', null) == get(productPath).data
+        && request.resource.data.get('deletedAt', null) == request.time
+        && !existsAfter(productPath);
+    }
+
+    function employeeIdentityLockCreateIsValid(shopId, identityId) {
+      let employeeId = request.resource.data.employeeId;
+      let employeePath = /databases/$(database)/documents/employees/$(employeeId);
+      return isOwnerOf(shopId)
+        && request.resource.data.keys().hasOnly([
+          'shopId', 'ownerUid', 'employeeId', 'kind', 'value'
+        ])
+        && request.resource.data.shopId == shopId
+        && request.resource.data.ownerUid == request.auth.uid
+        && employeeId is string
+        && existsAfter(employeePath)
+        && getAfter(employeePath).data.shopId == shopId
+        && getAfter(employeePath).data.adminId == request.auth.uid
+        && (
+          (request.resource.data.kind == 'pin'
+            && identityId == 'pin-' + request.resource.data.value
+            && getAfter(employeePath).data.attendancePin == request.resource.data.value)
+          || (request.resource.data.kind == 'phone'
+            && identityId == 'phone-' + request.resource.data.value
+            && getAfter(employeePath).data.phoneNormalized == request.resource.data.value)
+        );
+    }
+
+    function employeeIdentityLockDeleteIsValid(shopId) {
+      let employeeId = resource.data.employeeId;
+      let employeePath = /databases/$(database)/documents/employees/$(employeeId);
+      return isOwnerOf(shopId)
+        && resource.data.shopId == shopId
+        && resource.data.ownerUid == request.auth.uid
+        && !existsAfter(employeePath);
+    }
+
+
+    match /super_admin_subscription_plans/{planId} {
+      allow get: if signedIn()
+        && ownerProfileExists(request.auth.uid)
+        && exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid))
+        && get(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data.get('planId', '') == planId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /subscriptions/{ownerUid} {
+      allow get: if signedIn() && request.auth.uid == ownerUid;
+      allow list, create, update, delete: if false;
+    }
+
+    function attendanceEmployeeIsOwnedByCaller(employeeId, shopId, adminId) {
+      return signedIn()
+        && adminId == request.auth.uid
+        && exists(/databases/$(database)/documents/employees/$(employeeId))
+        && get(
+          /databases/$(database)/documents/employees/$(employeeId)
+        ).data.get('shopId', '') == shopId
+        && get(
+          /databases/$(database)/documents/employees/$(employeeId)
+        ).data.get('adminId', '') == adminId;
+    }
+
+    function attendanceCanReadActiveSession(employeeId) {
+      let employeePath = /databases/$(database)/documents/employees/$(employeeId);
+      let activePath = /databases/$(database)/documents/attendance_active/$(employeeId);
+      return signedIn()
+        && exists(employeePath)
+        && get(employeePath).data.get('adminId', '') == request.auth.uid
+        && validShopId(get(employeePath).data.get('shopId', ''))
+        && isOwnerOf(get(employeePath).data.shopId)
+        && (!exists(activePath)
+          || (resource.data.get('employeeId', '') == employeeId
+            && resource.data.get('shopId', '') == get(employeePath).data.shopId
+            && resource.data.get('adminId', '') == request.auth.uid));
+    }
+
+    function attendanceRecordExistsAfter(employeeId, shopId, adminId, attendanceId) {
+      return attendanceId is string
+        && attendanceId.size() > 0
+        && existsAfter(
+          /databases/$(database)/documents/attendance_records/$(attendanceId)
+        )
+        && getAfter(
+          /databases/$(database)/documents/attendance_records/$(attendanceId)
+        ).data.get('employeeId', '') == employeeId
+        && getAfter(
+          /databases/$(database)/documents/attendance_records/$(attendanceId)
+        ).data.get('shopId', '') == shopId
+        && getAfter(
+          /databases/$(database)/documents/attendance_records/$(attendanceId)
+        ).data.get('adminId', '') == adminId;
+    }
+
+    function invoiceEmployeeIsOwnedByCaller(shopId) {
+      let employeeId = request.resource.data.get('employeeId', null);
+      return employeeId == null
+        || (employeeId is string
+          && exists(
+            /databases/$(database)/documents/employees/$(employeeId)
+          )
+          && get(
+            /databases/$(database)/documents/employees/$(employeeId)
+          ).data.get('shopId', '') == shopId
+          && get(
+            /databases/$(database)/documents/employees/$(employeeId)
+          ).data.get('adminId', '') == request.auth.uid
+          && get(
+            /databases/$(database)/documents/employees/$(employeeId)
+          ).data.get('name', '')
+            == request.resource.data.get('employeeName', ''));
+    }
+
+    function invoiceEmployeeIsUnchangedOrOwnedByCaller(shopId) {
+      return (
+          request.resource.data.get('employeeId', null)
+            == resource.data.get('employeeId', null)
+          && request.resource.data.get('employeeName', null)
+            == resource.data.get('employeeName', null)
+        )
+        || invoiceEmployeeIsOwnedByCaller(shopId);
+    }
+
+    function productIdentityMatchesAfter(shopId, productId) {
+      let identityKey = request.resource.data.get('identityKey', '');
+      return identityKey is string
+        && identityKey.size() == 64
+        && existsAfter(
+          /databases/$(database)/documents/shops/$(shopId)/product_identity_keys/$(identityKey)
+        )
+        && getAfter(
+          /databases/$(database)/documents/shops/$(shopId)/product_identity_keys/$(identityKey)
+        ).data.get('productId', '') == productId
+        && getAfter(
+          /databases/$(database)/documents/shops/$(shopId)/product_identity_keys/$(identityKey)
+        ).data.get('shopId', '') == shopId;
+    }
+
+    function productIdentityUpdateIsValid(shopId, productId) {
+      let oldIdentityKey = resource.data.get('identityKey', '');
+      let newIdentityKey = request.resource.data.get('identityKey', '');
+      return (newIdentityKey == ''
+          && (oldIdentityKey == ''
+            || !existsAfter(
+              /databases/$(database)/documents/shops/$(shopId)/product_identity_keys/$(oldIdentityKey)
+            )))
+        || (productIdentityMatchesAfter(shopId, productId)
+          && (oldIdentityKey == newIdentityKey
+            || oldIdentityKey == ''
+            || !existsAfter(
+              /databases/$(database)/documents/shops/$(shopId)/product_identity_keys/$(oldIdentityKey)
+            )));
+    }
+
+    function productIdentityIsRemoved(shopId) {
+      let identityKey = resource.data.get('identityKey', '');
+      return identityKey == ''
+        || !existsAfter(
+          /databases/$(database)/documents/shops/$(shopId)/product_identity_keys/$(identityKey)
+        );
+    }
+
+    function stockMutationMatchesOperation(shopId, productId) {
+      let mutationId = request.resource.data.get('stockMutationId', '');
+      let operationPath = /databases/$(database)/documents/shops/$(shopId)/inventory_mutations/$(mutationId);
+      return mutationId is string
+        && mutationId.size() > 0
+        && existsAfter(operationPath)
+        && getAfter(operationPath).data.shopId == shopId
+        && getAfter(operationPath).data.status == 'applied'
+        && getAfter(operationPath).data.items is list
+        && getAfter(operationPath).data.items.size() <= 20;
+    }
+
+    function validProductCreate(shopId, productId) {
+      let counterPath = /databases/$(database)/documents/shops/$(shopId)/usage_counters/products;
+      let identityKey = request.resource.data.get('identityKey', '');
+      let identityPath = /databases/$(database)/documents/shops/$(shopId)/product_identity_keys/$(identityKey);
+      let nextCount = get(counterPath).data.productCount + 1;
+      return isOwnerOf(shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && request.resource.data.get('id', '') == productId
+        && request.resource.data.get('shopId', '') == shopId
+        && request.resource.data.keys().hasOnly([
+          'id', 'name', 'code', 'category', 'subcategory', 'brand',
+          'description', 'costPrice', 'sellingPrice', 'quantity',
+          'lowStockLimit', 'createdAt', 'hsnCode', 'trackBatch',
+          'batchNumber', 'expiryDate', 'imagePath', 'maxDiscount',
+          'shopId', 'identityKey'
+        ])
+        && request.resource.data.get('name', '') is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.get('quantity', -1) is int
+        && request.resource.data.quantity >= 0
+        && request.resource.data.get('costPrice', -1) is number
+        && request.resource.data.get('sellingPrice', -1) is number
+        && identityKey is string
+        && identityKey.matches('^[a-f0-9]{64}$')
+        && exists(counterPath)
+        && get(counterPath).data.shopId == shopId
+        && get(counterPath).data.schemaVersion == 1
+        && get(counterPath).data.productCount is int
+        && get(counterPath).data.productCount >= 0
+        && activeSubscriptionWithinLimit(shopId, 'products', nextCount)
+        && getAfter(counterPath).data.productCount == nextCount
+        && getAfter(counterPath).data.lastMutation == 'product_create'
+        && getAfter(counterPath).data.lastMutationId == productId
+        && existsAfter(identityPath)
+        && getAfter(identityPath).data.shopId == shopId
+        && getAfter(identityPath).data.identityKey == identityKey
+        && getAfter(identityPath).data.productId == productId;
+    }
+
+    function validProductDelete(shopId, productId) {
+      let counterPath = /databases/$(database)/documents/shops/$(shopId)/usage_counters/products;
+      let identityKey = resource.data.get('identityKey', '');
+      let identityPath = /databases/$(database)/documents/shops/$(shopId)/product_identity_keys/$(identityKey);
+      let archiveId = shopId + '-product-' + productId;
+      let archivePath = /databases/$(database)/documents/subscription_resource_archives/$(archiveId);
+      return isOwnerOf(shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && exists(counterPath)
+        && get(counterPath).data.shopId == shopId
+        && get(counterPath).data.schemaVersion == 1
+        && get(counterPath).data.productCount is int
+        && get(counterPath).data.productCount > 0
+        && getAfter(counterPath).data.productCount == get(counterPath).data.productCount - 1
+        && getAfter(counterPath).data.lastMutation == 'product_delete'
+        && getAfter(counterPath).data.lastMutationId == productId
+        && (identityKey == '' || !existsAfter(identityPath))
+        && existsAfter(archivePath)
+        && getAfter(archivePath).data.shopId == shopId
+        && getAfter(archivePath).data.resourceType == 'product'
+        && getAfter(archivePath).data.resourceId == productId
+        && getAfter(archivePath).data.data == resource.data;
+    }
+
+    function validSalesInvoiceCreate(invoiceId) {
+      let shopId = request.resource.data.shopId;
+      let counterPath = /databases/$(database)/documents/shops/$(shopId)/usage_counters/invoices;
+      let mutationId = 'sales-create-' + invoiceId;
+      let mutationPath = /databases/$(database)/documents/shops/$(shopId)/inventory_mutations/$(mutationId);
+      let invoiceNumber = request.resource.data.get('invoiceNumber', '');
+      let lockId = invoiceNumber.replace('[^A-Za-z0-9_-]', '_');
+      let lockPath = /databases/$(database)/documents/shops/$(shopId)/invoice_identity_keys/$(lockId);
+      let proposedCount = get(counterPath).data.get('monthlyInvoiceCount', 0) + 1;
+      return isOwnerOf(shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && request.resource.data.get('id', '') == invoiceId
+        && validShopId(request.resource.data.shopId)
+        && request.resource.data.get('invoiceNumber', '') is string
+        && request.resource.data.invoiceNumber.size() > 0
+        && request.resource.data.invoiceNumber.size() <= 128
+        && request.resource.data.get('items', []) is list
+        && request.resource.data.items.size() > 0
+        && request.resource.data.items.size() <= 20
+        && exists(counterPath)
+        && get(counterPath).data.shopId == shopId
+        && get(counterPath).data.schemaVersion == 1
+        && activeSubscriptionWithinLimit(shopId, 'monthlyInvoices', proposedCount)
+        && getAfter(mutationPath).data.shopId == shopId
+        && getAfter(mutationPath).data.resourceType == 'sales'
+        && getAfter(mutationPath).data.resourceId == invoiceId
+        && getAfter(mutationPath).data.status == 'applied'
+        && existsAfter(lockPath)
+        && getAfter(lockPath).data.invoiceId == invoiceId
+        && getAfter(lockPath).data.invoiceNumber == invoiceNumber;
+    }
+
+    function validPurchaseInvoiceCreate(invoiceId) {
+      let shopId = request.resource.data.shopId;
+      let counterPath = /databases/$(database)/documents/shops/$(shopId)/usage_counters/invoices;
+      let mutationId = 'purchase-create-' + invoiceId;
+      let mutationPath = /databases/$(database)/documents/shops/$(shopId)/inventory_mutations/$(mutationId);
+      let now = request.time;
+      let proposedCount = get(counterPath).data.get('monthlyInvoiceCount', 0) + 1;
+      return isOwnerOf(shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && request.resource.data.get('id', '') == invoiceId
+        && validShopId(shopId)
+        && request.resource.data.get('items', []) is list
+        && request.resource.data.items.size() > 0
+        && request.resource.data.items.size() <= 20
+        && exists(counterPath)
+        && get(counterPath).data.shopId == shopId
+        && get(counterPath).data.schemaVersion == 1
+        && activeSubscriptionWithinLimit(shopId, 'monthlyInvoices', proposedCount)
+        && getAfter(mutationPath).data.shopId == shopId
+        && getAfter(mutationPath).data.resourceType == 'purchase'
+        && getAfter(mutationPath).data.resourceId == invoiceId
+        && getAfter(mutationPath).data.status == 'applied';
+    }
+
+    function validPurchaseInvoiceUpdate(invoiceId) {
+      let shopId = resource.data.shopId;
+      let mutationId = 'purchase-update-' + invoiceId;
+      let mutationPath = /databases/$(database)/documents/shops/$(shopId)/inventory_mutations/$(mutationId);
+      return isOwnerOf(shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && existsAfter(mutationPath)
+        && getAfter(mutationPath).data.shopId == shopId
+        && getAfter(mutationPath).data.status == 'applied'
+        && getAfter(mutationPath).data.resourceId == invoiceId;
+    }
+
+    function validInvoiceDelete(collectionName, invoiceId) {
+      let shopId = resource.data.shopId;
+      let counterPath = /databases/$(database)/documents/shops/$(shopId)/usage_counters/invoices;
+      let mutationId = 'delete-' + collectionName + '-' + invoiceId;
+      let mutationPath = /databases/$(database)/documents/shops/$(shopId)/inventory_mutations/$(mutationId);
+      let archiveId = shopId + '-invoice-' + invoiceId;
+      let archivePath = /databases/$(database)/documents/subscription_resource_archives/$(archiveId);
+      return isOwnerOf(shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && exists(counterPath)
+        && get(counterPath).data.shopId == shopId
+        && getAfter(mutationPath).data.shopId == shopId
+        && getAfter(mutationPath).data.resourceType == collectionName
+        && getAfter(mutationPath).data.resourceId == invoiceId
+        && getAfter(mutationPath).data.status == 'applied'
+        && existsAfter(archivePath)
+        && getAfter(archivePath).data.shopId == shopId
+        && getAfter(archivePath).data.resourceId == invoiceId
+        && getAfter(archivePath).data.data == resource.data;
+    }
+
+    function productIdentityLockCreateIsValid(shopId, identityKey) {
+      let productId = request.resource.data.get('productId', '');
+      let productPath = /databases/$(database)/documents/products/$(productId);
+      return isOwnerOf(shopId)
+        && request.resource.data.keys().hasOnly(['shopId', 'identityKey', 'productId'])
+        && request.resource.data.get('shopId', '') == shopId
+        && request.resource.data.get('identityKey', '') == identityKey
+        && identityKey.matches('^[a-f0-9]{64}$')
+        && productId is string
+        && existsAfter(productPath)
+        && getAfter(productPath).data.shopId == shopId
+        && getAfter(productPath).data.identityKey == identityKey;
+    }
+
+    function productIdentityLockDeleteIsValid(shopId, identityKey) {
+      let productId = resource.data.get('productId', '');
+      let productPath = /databases/$(database)/documents/products/$(productId);
+      return isOwnerOf(shopId)
+        && resource.data.shopId == shopId
+        && resource.data.identityKey == identityKey
+        && (!existsAfter(productPath)
+          || getAfter(productPath).data.get('identityKey', '') != identityKey);
+    }
+
+    match /business_owners/{ownerId} {
+      allow get: if signedIn()
+        && ownerProfileExists(ownerId)
+        && (request.auth.uid == ownerId
+          || isOwnerOf(ownerShopId(ownerId))
+          || isAssignedAdmin(ownerShopId(ownerId)));
+      allow create: if signedIn()
+        && request.auth.uid == ownerId
+        && request.resource.data.get('uid', '') == ownerId
+        && validShopId(request.resource.data.get('shopId', ''))
+        && existsAfter(/databases/$(database)/documents/admin_pin_secrets/$(ownerId));
+      allow list, update, delete: if false;
+    }
+
+    match /admins/{adminId} {
+      allow get: if signedIn() && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /products/{productId} {
+      allow read: if validShopId(resource.data.shopId)
+        && canReadShop(resource.data.shopId);
+      allow create: if validShopId(request.resource.data.shopId)
+        && validProductCreate(request.resource.data.shopId, productId);
+      allow update: if validShopId(resource.data.shopId)
+        && isOwnerOf(resource.data.shopId)
+        && (!exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)) || activeOwnerAccount(request.auth.uid))
+        && request.resource.data.shopId == resource.data.shopId
+        && productIdentityUpdateIsValid(resource.data.shopId, productId)
+        && invoiceEmployeeIsUnchangedOrOwnedByCaller(resource.data.shopId)
+        && (
+          request.resource.data.get('quantity', null) == resource.data.get('quantity', null)
+          || (
+            request.resource.data.quantity is int
+            && request.resource.data.quantity >= 0
+            && stockMutationMatchesOperation(resource.data.shopId, productId)
+          )
+        );
+      allow delete: if validShopId(resource.data.shopId)
+        && validProductDelete(resource.data.shopId, productId);
+    }
+
+    match /shops/{shopId}/product_identity_keys/{identityKey} {
+      allow get, list: if isOwnerOf(shopId);
+      allow create: if productIdentityLockCreateIsValid(shopId, identityKey);
+      allow update: if false;
+      allow delete: if productIdentityLockDeleteIsValid(shopId, identityKey);
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if resource == null || (validShopId(resource.data.shopId) && canReadShop(resource.data.shopId));
+      allow list: if validShopId(resource.data.shopId) && canReadShop(resource.data.shopId);
+      allow create: if validSalesInvoiceCreate(invoiceId);
+      allow update: if validShopId(resource.data.shopId)
+        && isOwnerOf(resource.data.shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && request.resource.data.shopId == resource.data.shopId
+        && request.resource.data.get('items', []) is list;
+      allow delete: if validInvoiceDelete('invoices', invoiceId);
+    }
+
+    match /bills/{billId} {
+      allow read: if validShopId(resource.data.shopId)
+        && canReadShop(resource.data.shopId);
+      allow create: if false;
+      allow update: if validShopId(resource.data.shopId)
+        && isOwnerOf(resource.data.shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && request.resource.data.shopId == resource.data.shopId;
+      allow delete: if false;
+    }
+
+    match /purchase_invoices/{invoiceId} {
+      allow read: if validShopId(resource.data.shopId)
+        && canReadShop(resource.data.shopId);
+      allow create: if validPurchaseInvoiceCreate(invoiceId);
+      allow update: if validShopId(resource.data.shopId)
+        && isOwnerOf(resource.data.shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && request.resource.data.shopId == resource.data.shopId
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['items'])
+          || validPurchaseInvoiceUpdate(invoiceId)
+        );
+      allow delete: if validInvoiceDelete('purchase_invoices', invoiceId);
+    }
+
+    match /dealers/{docId} {
+      allow read, write: if signedIn();
+    }
+
+    match /employees/{employeeId} {
+      allow read: if signedIn()
+        && validShopId(resource.data.shopId)
+        && canManageShop(resource.data.shopId)
+        && resource.data.adminId == request.auth.uid;
+      allow create: if validEmployeeCreate(employeeId);
+      allow update: if signedIn()
+        && validShopId(resource.data.shopId)
+        && canManageShop(resource.data.shopId)
+        && resource.data.adminId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'phone', 'email', 'designation', 'address'
+        ])
+        && request.resource.data.shopId == resource.data.shopId
+        && request.resource.data.adminId == resource.data.adminId
+        && request.resource.data.attendancePin == resource.data.attendancePin
+        && request.resource.data.get('phoneNormalized', '') == resource.data.get('phoneNormalized', '')
+        && request.resource.data.get('name', '') is string
+        && request.resource.data.name.size() > 0;
+      allow delete: if validEmployeeDelete(employeeId);
+    }
+
+    match /employee_usage_counters/{counterId} {
+      allow read, write: if false;
+    }
+
+    match /shops/{shopId}/usage_counters/{counterType} {
+      allow get: if isOwnerOf(shopId)
+        && counterType in ['employees', 'products', 'invoices'];
+      allow list: if false;
+      allow create, delete: if false;
+      allow update: if (counterType == 'employees'
+        && isOwnerOf(shopId)
+        && request.resource.data.shopId == shopId
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'employeeCount', 'lastMutation', 'lastMutationId', 'updatedAt'
+        ])
+        && request.resource.data.employeeCount is int
+        && request.resource.data.employeeCount >= 0
+        && employeeCounterMutationIsValid(shopId)
+      ) || (counterType == 'products'
+        && isOwnerOf(shopId)
+        && request.resource.data.shopId == shopId
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'productCount', 'lastMutation', 'lastMutationId', 'updatedAt'
+        ])
+        && request.resource.data.productCount is int
+        && request.resource.data.productCount >= 0
+        && productCounterMutationIsValid(shopId)
+      ) || (counterType == 'invoices'
+        && isOwnerOf(shopId)
+        && request.resource.data.shopId == shopId
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.invoiceYear is int
+        && request.resource.data.invoiceMonth is int
+        && request.resource.data.monthlyInvoiceCount is int
+        && request.resource.data.monthlyInvoiceCount >= 0
+        && request.resource.data.invoiceNumberSequence is int
+        && request.resource.data.invoiceNumberSequence >= 0
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'invoiceYear', 'invoiceMonth', 'monthlyInvoiceCount',
+          'invoiceNumberSequence', 'updatedAt'
+        ]));
+    }
+
+    match /shops/{shopId}/employee_identity_keys/{identityId} {
+      allow get, list: if isOwnerOf(shopId);
+      allow create: if employeeIdentityLockCreateIsValid(shopId, identityId);
+      allow update: if false;
+      allow delete: if employeeIdentityLockDeleteIsValid(shopId);
+    }
+
+    match /resource_usage_counters/{counterId} {
+      allow read, write: if false;
+    }
+
+    match /shops/{shopId}/inventory_mutations/{mutationId} {
+      allow get: if isOwnerOf(shopId);
+      allow list: if false;
+      allow create: if isOwnerOf(shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && request.resource.data.shopId == shopId
+        && request.resource.data.status == 'applied'
+        && request.resource.data.items is list
+        && request.resource.data.items.size() <= 20;
+      allow update, delete: if false;
+    }
+
+    match /shops/{shopId}/invoice_identity_keys/{lockId} {
+      allow get: if isOwnerOf(shopId);
+      allow list: if false;
+      allow create: if isOwnerOf(shopId)
+        && activeOwnerAccount(request.auth.uid)
+        && request.resource.data.shopId == shopId
+        && request.resource.data.invoiceId is string
+        && request.resource.data.invoiceNumber is string;
+      allow update, delete: if false;
+    }
+
+    match /subscription_resource_archives/{archiveId} {
+      allow read: if validShopId(resource.data.get('shopId', ''))
+        && isOwnerOf(resource.data.shopId);
+      allow create: if productArchiveCreateIsValid(archiveId)
+        || (
+          request.resource.data.get('resourceType', '') in ['invoice', 'purchase_invoice']
+          && isOwnerOf(request.resource.data.get('shopId', ''))
+          && activeOwnerAccount(request.auth.uid)
+          && request.resource.data.get('data', null) is map
+        );
+      allow update, delete: if false;
+    }
+
+    match /attendance_records/{recordId} {
+      allow get, list: if validShopId(resource.data.get('shopId', ''))
+        && isOwnerOf(resource.data.shopId)
+        && resource.data.get('adminId', '') == request.auth.uid
+        && attendanceEmployeeIsOwnedByCaller(
+          resource.data.get('employeeId', ''),
+          resource.data.shopId,
+          resource.data.get('adminId', '')
+        );
+      allow create: if validShopId(request.resource.data.get('shopId', ''))
+        && isOwnerOf(request.resource.data.shopId)
+        && attendanceEmployeeIsOwnedByCaller(
+          request.resource.data.get('employeeId', ''),
+          request.resource.data.shopId,
+          request.resource.data.get('adminId', '')
+        )
+        && request.resource.data.keys().hasOnly([
+          'employeeId',
+          'employeeName',
+          'shopId',
+          'adminId',
+          'dateKey',
+          'checkInAt',
+          'checkOutAt',
+          'durationSeconds',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'employeeId',
+          'employeeName',
+          'shopId',
+          'adminId',
+          'dateKey',
+          'checkInAt',
+          'checkOutAt',
+          'durationSeconds',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.get('employeeName', '')
+          == get(
+            /databases/$(database)/documents/employees/$(request.resource.data.employeeId)
+          ).data.get('name', '')
+        && request.resource.data.get('dateKey', '').matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.get('checkInAt', null) is timestamp
+        && request.resource.data.get('checkOutAt', 'missing') == null
+        && request.resource.data.get('durationSeconds', -1) == 0
+        && request.resource.data.get('status', '') == 'active'
+        && existsAfter(
+          /databases/$(database)/documents/attendance_active/$(request.resource.data.employeeId)
+        )
+        && getAfter(
+          /databases/$(database)/documents/attendance_active/$(request.resource.data.employeeId)
+        ).data.get('attendanceId', '') == recordId;
+      allow update: if validShopId(resource.data.get('shopId', ''))
+        && isOwnerOf(resource.data.shopId)
+        && resource.data.get('adminId', '') == request.auth.uid
+        && attendanceEmployeeIsOwnedByCaller(
+          resource.data.get('employeeId', ''),
+          resource.data.shopId,
+          resource.data.get('adminId', '')
+        )
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'checkOutAt',
+          'durationSeconds',
+          'status',
+          'updatedAt'
+        ])
+        && resource.data.get('status', '') == 'active'
+        && request.resource.data.get('status', '') == 'checkedOut'
+        && request.resource.data.get('checkInAt', null)
+          == resource.data.get('checkInAt', null)
+        && request.resource.data.get('checkOutAt', null) is timestamp
+        && request.resource.data.checkOutAt > resource.data.checkInAt
+        && request.resource.data.get('durationSeconds', -1) is int
+        && request.resource.data.durationSeconds > 0
+        && !existsAfter(
+          /databases/$(database)/documents/attendance_active/$(resource.data.employeeId)
+        );
+      allow delete: if false;
+    }
+
+    match /attendance_active/{employeeId} {
+      allow get: if attendanceCanReadActiveSession(employeeId);
+      allow create: if request.resource.data.keys().hasOnly([
+          'employeeId',
+          'shopId',
+          'adminId',
+          'attendanceId',
+          'createdAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'employeeId',
+          'shopId',
+          'adminId',
+          'attendanceId',
+          'createdAt'
+        ])
+        && request.resource.data.get('employeeId', '') == employeeId
+        && validShopId(request.resource.data.get('shopId', ''))
+        && isOwnerOf(request.resource.data.shopId)
+        && attendanceEmployeeIsOwnedByCaller(
+          employeeId,
+          request.resource.data.shopId,
+          request.resource.data.get('adminId', '')
+        )
+        && attendanceRecordExistsAfter(
+          employeeId,
+          request.resource.data.shopId,
+          request.resource.data.adminId,
+          request.resource.data.get('attendanceId', '')
+        );
+      allow update: if false;
+      allow delete: if validShopId(resource.data.get('shopId', ''))
+        && isOwnerOf(resource.data.shopId)
+        && resource.data.get('adminId', '') == request.auth.uid
+        && resource.data.get('employeeId', '') == employeeId
+        && attendanceEmployeeIsOwnedByCaller(
+          employeeId,
+          resource.data.shopId,
+          resource.data.get('adminId', '')
+        )
+        && attendanceRecordExistsAfter(
+          employeeId,
+          resource.data.shopId,
+          resource.data.get('adminId', ''),
+          resource.data.get('attendanceId', '')
+        )
+        && getAfter(
+          /databases/$(database)/documents/attendance_records/$(resource.data.attendanceId)
+        ).data.get('status', '') == 'checkedOut';
+    }
+
+    match /birthday_notifications/{docId} {
+      allow read, write: if false;
+    }
+
+    match /message_templates/{docId} {
+      allow read, write: if signedIn();
+    }
+
+    match /users/{docId} {
+      allow get: if signedIn() && request.auth.uid == docId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /shops/{shopId} {
+      allow get: if validShopId(shopId) && canReadShop(shopId);
+      allow list, create, update, delete: if false;
+    }
+
+    function validAdminPinRecord(ownerUid) {
+      return signedIn()
+        && request.auth.uid == ownerUid
+        && ownerProfileExistsAfter(ownerUid)
+        && request.resource.data.keys().hasOnly([
+          'version',
+          'algorithm',
+          'iterations',
+          'salt',
+          'hash',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'version',
+          'algorithm',
+          'iterations',
+          'salt',
+          'hash',
+          'updatedAt'
+        ])
+        && request.resource.data.version == 2
+        && request.resource.data.algorithm == 'pbkdf2_hmac_sha256'
+        && request.resource.data.iterations == 120000
+        && request.resource.data.salt is string
+        && request.resource.data.salt.matches('^[0-9a-f]{32}$')
+        && request.resource.data.hash is string
+        && request.resource.data.hash.matches('^[0-9a-f]{64}$')
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    function recentlyAuthenticated() {
+      return signedIn()
+        && request.auth.token.auth_time is int
+        && request.auth.token.auth_time >= request.time.toMillis() / 1000 - 300;
+    }
+
+    match /admin_pin_secrets/{ownerUid} {
+      allow get: if signedIn()
+        && request.auth.uid == ownerUid
+        && ownerProfileExists(ownerUid);
+      allow list: if false;
+      allow create: if validAdminPinRecord(ownerUid);
+      allow update: if validAdminPinRecord(ownerUid)
+        && recentlyAuthenticated();
+      allow delete: if false;
+    }
+
+    match /admin_pin_attempts/{attemptId} {
+      allow read, write: if false;
+    }
+  }
+}

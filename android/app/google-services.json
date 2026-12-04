@@ -1,0 +1,68 @@
+{
+  "project_info": {
+    "project_number": "617279617855",
+    "project_id": "tgsoft-b75d5",
+    "storage_bucket": "tgsoft-b75d5.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:617279617855:android:de7899b25d358aa9f3718a",
+        "android_client_info": {
+          "package_name": "com.tgsoft.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "617279617855-la668qrcnqqt37hs9b7tsls2loh7udbf.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD9AbQTTgl6Ct5n8Qt-Ba3UZ1pSWPpbrhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "617279617855-la668qrcnqqt37hs9b7tsls2loh7udbf.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:617279617855:android:32055a79b38bbb00f3718a",
+        "android_client_info": {
+          "package_name": "com.tgsoft.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "617279617855-la668qrcnqqt37hs9b7tsls2loh7udbf.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD9AbQTTgl6Ct5n8Qt-Ba3UZ1pSWPpbrhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "617279617855-la668qrcnqqt37hs9b7tsls2loh7udbf.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

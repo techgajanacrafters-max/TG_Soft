@@ -3,16 +3,16 @@
     "platforms": {
       "android": {
         "default": {
-          "projectId": "tgsoft-b75d5",
-          "appId": "1:617279617855:android:32055a79b38bbb00f3718a",
+          "projectId": "tg-soft-admin-panel",
+          "appId": "1:1089519507563:android:921309011531dc8432792e",
           "fileOutput": "android/app/google-services.json"
         }
       },
       "dart": {
         "lib/firebase_options.dart": {
-          "projectId": "tgsoft-b75d5",
+          "projectId": "tg-soft-admin-panel",
           "configurations": {
-            "android": "1:617279617855:android:32055a79b38bbb00f3718a"
+            "android": "1:1089519507563:android:921309011531dc8432792e"
           }
         }
       }

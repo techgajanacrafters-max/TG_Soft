@@ -23,7 +23,10 @@ class DefaultFirebaseOptions {
       case TargetPlatform.android:
         return android;
       case TargetPlatform.iOS:
-        return ios;
+        throw UnsupportedError(
+          'DefaultFirebaseOptions have not been configured for ios - '
+          'you can reconfigure this by running the FlutterFire CLI again.',
+        );
       case TargetPlatform.macOS:
         throw UnsupportedError(
           'DefaultFirebaseOptions have not been configured for macos - '
@@ -47,28 +50,28 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions web = FirebaseOptions(
-    apiKey: 'AIzaSyA2tsQcGYgCTD803o_kBy8tPY2EGYsRh1s',
-    appId: '1:1052425903188:web:70c50eaac42a4b354d61c1',
-    messagingSenderId: '1052425903188',
-    projectId: 'kidscar-45c82',
-    authDomain: 'kidscar-45c82.firebaseapp.com',
-    storageBucket: 'kidscar-45c82.firebasestorage.app',
-    measurementId: 'G-M6PTY3WCNF',
+    apiKey: 'AIzaSyAhNmGxrXGVQ26nD5_X8Nrnn7N-JbvuJEE',
+    appId: '1:1089519507563:web:8d9278ff282500a732792e',
+    messagingSenderId: '1089519507563',
+    projectId: 'tg-soft-admin-panel',
+    authDomain: 'tg-soft-admin-panel.firebaseapp.com',
+    storageBucket: 'tg-soft-admin-panel.firebasestorage.app',
+    measurementId: 'G-3Z1XJD0HYC',
   );
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyD9AbQTTgl6Ct5n8Qt-Ba3UZ1pSWPpbrhY',
-    appId: '1:617279617855:android:32055a79b38bbb00f3718a',
-    messagingSenderId: '617279617855',
-    projectId: 'tgsoft-b75d5',
-    storageBucket: 'tgsoft-b75d5.firebasestorage.app',
+    apiKey: 'AIzaSyDYF-yD4nQ52bVNO-jS214sDqcH5p0ahqo',
+    appId: '1:1089519507563:android:921309011531dc8432792e',
+    messagingSenderId: '1089519507563',
+    projectId: 'tg-soft-admin-panel',
+    storageBucket: 'tg-soft-admin-panel.firebasestorage.app',
   );
-  static const FirebaseOptions ios = FirebaseOptions(
-    apiKey: 'AIzaSyDtu_CRUIbea1XbxPGgalITBcwhsrrpR68',
-    appId: '1:1052425903188:ios:44a8337d1c2e51e64d61c1',
-    messagingSenderId: '1052425903188',
-    projectId: 'kidscar-45c82',
-    storageBucket: 'kidscar-45c82.firebasestorage.app',
-    iosBundleId: 'com.example.kcp',
-  );
+  // static const FirebaseOptions ios = FirebaseOptions(
+  //   apiKey: 'AIzaSyDtu_CRUIbea1XbxPGgalITBcwhsrrpR68',
+  //   appId: '1:1052425903188:ios:44a8337d1c2e51e64d61c1',
+  //   messagingSenderId: '1052425903188',
+  //   projectId: 'kidscar-45c82',
+  //   storageBucket: 'kidscar-45c82.firebasestorage.app',
+  //   iosBundleId: 'com.example.kcp',
+  // );
 }
